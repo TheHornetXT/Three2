@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FPS Engine - Fixed</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Segoe UI', sans-serif; user-select: none; }
+        
+        /* UI LAYERS */
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+        
+        #crosshair {
+            position: absolute; top: 50%; left: 50%;
+            width: 20px; height: 20px;
+            transform: translate(-50%, -50%);
+        }
+        /* Draw a simple crosshair using CSS borders */
+        #crosshair::before, #crosshair::after {
+            content: ''; position: absolute; background: white;
+        }
+        #crosshair::before { top: 9px; left: 0; width: 20px; height: 2px; } /* Horizontal */
+        #crosshair::after { top: 0; left: 9px; width: 2px; height: 20px; } /* Vertical */
+
+        #fps-counter {
+            position: absolute; top: 10px; right: 10px;
+            color: #00ff00; font-weight: bold; font-size: 16px;
+            background: rgba(0,0,0,0.6); padding: 5px 10px; border-radius: 4px;
+        }
+
+        #start-screen {
+            position: absolute; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.8);
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+            color: white; z-index: 10; pointer-events: auto;
+        }
+        
+        h1 { margin: 0 0 10px 0; text-transform: uppercase; letter-spacing: 2px; }
+        p { color: #aaa; margin-bottom: 20px; }
+        
+        #error-msg {
+            display: none; color: red; background: white; padding: 20px;
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            z-index: 100; text-align: center; border: 2px solid red;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="error-msg">
+        <h3>STOP!</h3>
+        <p>You cannot run this by double-clicking index.html.</p>
+        <p>You MUST use a Local Server (VS Code Live Server) or GitHub Pages.</p>
+    </div>
+
+    <div id="start-screen">
+        <h1>FPS Prototype</h1>
+        <p>Click anywhere to Start</p>
+        <small>WASD = Move | SPACE = Jump | SHIFT = Sprint</small>
+    </div>
+
+    <div id="ui-layer">
+        <div id="fps-counter">FPS: 0</div>
+        <div id="crosshair"></div>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        // Check for file:// protocol error immediately
+        if (window.location.protocol === 'file:') {
+            document.getElementById('error-msg').style.display = 'block';
+            document.getElementById('start-screen').style.display = 'none';
+            throw new Error("Running from file protocol blocks ES modules.");
+        }
+
+        import * as THREE from 'three';
+        import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+
+        // --- CONSTANTS ---
+        const MOVEMENT_SPEED = 12.0;
+        const SPRINT_SPEED = 20.0;
+        const JUMP_FORCE = 18.0;
+        const GRAVITY = 50.0;
+        const PLAYER_HEIGHT = 1.8;
+        const PLAYER_RADIUS = 0.5; // Fatness of player for collision
+
+        // --- GLOBALS ---
+        let camera, scene, renderer, controls;
+        let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
+        let canJump = false;
+        let isSprinting = false;
+        let velocity = new THREE.Vector3();
+        let direction = new THREE.Vector3();
+        let prevTime = performance.now();
+        const wallObjects = []; // Stores things we can collide with
+
+        // UI
+        const fpsElem = document.getElementById('fps-counter');
+        const startScreen = document.getElementById('start-screen');
+        let frames = 0;
+        let lastFpsTime = 0;
+
+        init();
+        animate();
+
+        function init() {
+            // 1. SCENE
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x88ccff); // Sky blue
+            scene.fog = new THREE.Fog(0x88ccff, 10, 60);
+
+            // 2. CAMERA
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, PLAYER_HEIGHT, 5); // Start slightly back so we see the level
+
+            // 3. LIGHTS
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6); // Soft white light
+            scene.add(ambientLight);
+
+            const dirLight = new THREE.DirectionalLight(0xffffff, 1.0);
+            dirLight.position.set(20, 30, 10);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 2048;
+            dirLight.shadow.mapSize.height = 2048;
+            scene.add(dirLight);
+
+            // 4. CONTROLS
+            controls = new PointerLockControls(camera, document.body);
+            scene.add(controls.getObject()); // IMPORTANT: Add camera wrapper to scene
+
+            // Handle Menu/Lock
+            document.addEventListener('click', () => {
+                controls.lock();
+            });
+            
+            controls.addEventListener('lock', () => {
+                startScreen.style.display = 'none';
+            });
+            
+            controls.addEventListener('unlock', () => {
+                startScreen.style.display = 'flex';
+            });
+
+            // 5. KEYBOARD INPUT
+            const onKeyDown = (event) => {
+                switch (event.code) {
+                    case 'KeyW': moveForward = true; break;
+                    case 'KeyA': moveLeft = true; break;
+                    case 'KeyS': moveBackward = true; break;
+                    case 'KeyD': moveRight = true; break;
+                    case 'Space': 
+                        if (canJump) {
+                            velocity.y = JUMP_FORCE;
+                            canJump = false;
+                        }
+                        break;
+                    case 'ShiftLeft': isSprinting = true; break;
+                }
+            };
+            const onKeyUp = (event) => {
+                switch (event.code) {
+                    case 'KeyW': moveForward = false; break;
+                    case 'KeyA': moveLeft = false; break;
+                    case 'KeyS': moveBackward = false; break;
+                    case 'KeyD': moveRight = false; break;
+                    case 'ShiftLeft': isSprinting = false; break;
+                }
+            };
+            document.addEventListener('keydown', onKeyDown);
+            document.addEventListener('keyup', onKeyUp);
+
+            // 6. LEVEL
+            createLevel();
+
+            // 7. RENDERER
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.shadowMap.enabled = true;
+            document.body.appendChild(renderer.domElement);
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function createLevel() {
+            // Helper to make walls
+            const createBox = (x, y, z, w, h, d, color) => {
+                const geo = new THREE.BoxGeometry(w, h, d);
+                const mat = new THREE.MeshStandardMaterial({ color: color });
+                const mesh = new THREE.Mesh(geo, mat);
+                mesh.position.set(x, y, z);
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                scene.add(mesh);
+                wallObjects.push(mesh);
+                return mesh;
+            };
+
+            // FLOOR (Procedural Checkerboard)
+            const canvas = document.createElement('canvas');
+            canvas.width = 64; canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#444'; ctx.fillRect(0,0,64,64);
+            ctx.fillStyle = '#555'; ctx.fillRect(0,0,32,32); ctx.fillRect(32,32,32,32);
+            const floorTex = new THREE.CanvasTexture(canvas);
+            floorTex.wrapS = THREE.RepeatWrapping;
+            floorTex.wrapT = THREE.RepeatWrapping;
+            floorTex.repeat.set(50, 50);
+            floorTex.magFilter = THREE.NearestFilter;
+
+            const floorGeo = new THREE.PlaneGeometry(200, 200);
+            const floorMat = new THREE.MeshStandardMaterial({ map: floorTex });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // WALLS
+            createBox(0, 2.5, -10, 20, 5, 2, 0xAA4444); // Red Back Wall
+            createBox(-10, 2.5, 0, 2, 5, 20, 0x44AA44); // Green Side Wall
+            createBox(10, 2.5, 0, 2, 5, 20, 0x4444AA); // Blue Side Wall
+            createBox(0, 1, 5, 4, 2, 4, 0xAAAA44);     // Yellow Box (Obstacle)
+            createBox(5, 4, -5, 4, 1, 4, 0xAA44AA);    // Floating Platform
+        }
+
+        function detectCollision(position) {
+            // Simple Point-vs-Box collision (Raycasting is more precise but this is robust for basics)
+            // We check if the player's center is inside any wall's bounding box expanded by player radius
+            
+            const playerBox = new THREE.Box3().setFromCenterAndSize(
+                position, 
+                new THREE.Vector3(PLAYER_RADIUS*2, PLAYER_HEIGHT, PLAYER_RADIUS*2)
+            );
+
+            for (const wall of wallObjects) {
+                const wallBox = new THREE.Box3().setFromObject(wall);
+                if (playerBox.intersectsBox(wallBox)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Time & FPS
+            const time = performance.now();
+            if (time - lastFpsTime >= 1000) {
+                fpsElem.innerText = `FPS: ${frames}`;
+                frames = 0;
+                lastFpsTime = time;
+            }
+            frames++;
+
+            // Physics
+            if (controls.isLocked) {
+                const delta = (time - prevTime) / 1000;
+
+                // 1. Gravity & Velocity Decay
+                velocity.x -= velocity.x * 10.0 * delta;
+                velocity.z -= velocity.z * 10.0 * delta;
+                velocity.y -= GRAVITY * delta;
+
+                // 2. Input Direction
+                direction.z = Number(moveForward) - Number(moveBackward);
+                direction.x = Number(moveRight) - Number(moveLeft);
+                direction.normalize();
+
+                const speed = isSprinting ? SPRINT_SPEED : MOVEMENT_SPEED;
+
+                if (moveForward || moveBackward) velocity.z -= direction.z * speed * 10.0 * delta;
+                if (moveLeft || moveRight) velocity.x -= direction.x * speed * 10.0 * delta;
+
+                // 3. Move X (Right/Left) & Check Collision
+                controls.moveRight(-velocity.x * delta);
+                if (detectCollision(controls.getObject().position)) {
+                    controls.moveRight(velocity.x * delta); // Undo move
+                    velocity.x = 0;
+                }
+
+                // 4. Move Z (Forward/Back) & Check Collision
+                controls.moveForward(-velocity.z * delta);
+                if (detectCollision(controls.getObject().position)) {
+                    controls.moveForward(velocity.z * delta); // Undo move
+                    velocity.z = 0;
+                }
+
+                // 5. Move Y (Jump/Fall)
+                controls.getObject().position.y += (velocity.y * delta);
+
+                // 6. Floor Collision
+                if (controls.getObject().position.y < PLAYER_HEIGHT) {
+                    velocity.y = 0;
+                    controls.getObject().position.y = PLAYER_HEIGHT;
+                    canJump = true;
+                }
+            }
+
+            prevTime = time;
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
