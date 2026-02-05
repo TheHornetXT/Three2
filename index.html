@@ -3,61 +3,47 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FPS Engine - Fixed</title>
+    <title>Three2</title>
     <style>
         body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Segoe UI', sans-serif; user-select: none; }
-        
-        /* UI LAYERS */
         #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
         
+        /* Magic Crosshair */
         #crosshair {
             position: absolute; top: 50%; left: 50%;
-            width: 20px; height: 20px;
+            width: 10px; height: 10px;
+            background: rgba(255, 255, 255, 0.8);
+            border-radius: 50%;
+            box-shadow: 0 0 10px #aa00ff; /* Purple glow */
             transform: translate(-50%, -50%);
         }
-        /* Draw a simple crosshair using CSS borders */
-        #crosshair::before, #crosshair::after {
-            content: ''; position: absolute; background: white;
-        }
-        #crosshair::before { top: 9px; left: 0; width: 20px; height: 2px; } /* Horizontal */
-        #crosshair::after { top: 0; left: 9px; width: 2px; height: 20px; } /* Vertical */
 
         #fps-counter {
             position: absolute; top: 10px; right: 10px;
-            color: #00ff00; font-weight: bold; font-size: 16px;
+            color: #d4aaff; /* Magic color */
+            font-weight: bold; font-size: 16px;
             background: rgba(0,0,0,0.6); padding: 5px 10px; border-radius: 4px;
+            border: 1px solid #7700ff;
         }
 
         #start-screen {
             position: absolute; width: 100%; height: 100%;
-            background: rgba(0,0,0,0.8);
+            background: linear-gradient(45deg, #1a0b2e, #000000);
             display: flex; flex-direction: column;
             justify-content: center; align-items: center;
             color: white; z-index: 10; pointer-events: auto;
         }
         
-        h1 { margin: 0 0 10px 0; text-transform: uppercase; letter-spacing: 2px; }
+        h1 { margin: 0 0 10px 0; text-transform: uppercase; letter-spacing: 4px; color: #d4aaff; text-shadow: 0 0 20px #7700ff; }
         p { color: #aaa; margin-bottom: 20px; }
-        
-        #error-msg {
-            display: none; color: red; background: white; padding: 20px;
-            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-            z-index: 100; text-align: center; border: 2px solid red;
-        }
     </style>
 </head>
 <body>
 
-    <div id="error-msg">
-        <h3>STOP!</h3>
-        <p>You cannot run this by double-clicking index.html.</p>
-        <p>You MUST use a Local Server (VS Code Live Server) or GitHub Pages.</p>
-    </div>
-
     <div id="start-screen">
-        <h1>FPS Prototype</h1>
-        <p>Click anywhere to Start</p>
-        <small>WASD = Move | SPACE = Jump | SHIFT = Sprint</small>
+        <h1>Arcane FPS</h1>
+        <p>Click to Enter the Dungeon</p>
+        <small>WASD = Move | SPACE = Jump | SHIFT = Sprint | LEFT CLICK = Fireball</small>
     </div>
 
     <div id="ui-layer">
@@ -75,13 +61,6 @@
     </script>
 
     <script type="module">
-        // Check for file:// protocol error immediately
-        if (window.location.protocol === 'file:') {
-            document.getElementById('error-msg').style.display = 'block';
-            document.getElementById('start-screen').style.display = 'none';
-            throw new Error("Running from file protocol blocks ES modules.");
-        }
-
         import * as THREE from 'three';
         import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 
@@ -91,97 +70,92 @@
         const JUMP_FORCE = 18.0;
         const GRAVITY = 50.0;
         const PLAYER_HEIGHT = 1.8;
-        const PLAYER_RADIUS = 0.5; // Fatness of player for collision
-
+        
         // --- GLOBALS ---
         let camera, scene, renderer, controls;
         let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
-        let canJump = false;
-        let isSprinting = false;
+        let canJump = false, isSprinting = false;
         let velocity = new THREE.Vector3();
         let direction = new THREE.Vector3();
         let prevTime = performance.now();
-        const wallObjects = []; // Stores things we can collide with
+        
+        const wallObjects = []; 
+        const projectiles = [];
+        const particles = [];
+        let staffGroup; // To hold our weapon model
 
         // UI
         const fpsElem = document.getElementById('fps-counter');
         const startScreen = document.getElementById('start-screen');
-        let frames = 0;
-        let lastFpsTime = 0;
+        let frames = 0, lastFpsTime = 0;
 
         init();
         animate();
 
         function init() {
-            // 1. SCENE
+            // 1. SETUP
             scene = new THREE.Scene();
-            scene.background = new THREE.Color(0x88ccff); // Sky blue
-            scene.fog = new THREE.Fog(0x88ccff, 10, 60);
+            scene.background = new THREE.Color(0x050510); // Dark magic void
+            scene.fog = new THREE.FogExp2(0x050510, 0.02); // Thick fog
 
-            // 2. CAMERA
             camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-            camera.position.set(0, PLAYER_HEIGHT, 5); // Start slightly back so we see the level
+            camera.position.set(0, PLAYER_HEIGHT, 5);
 
-            // 3. LIGHTS
-            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6); // Soft white light
-            scene.add(ambientLight);
-
-            const dirLight = new THREE.DirectionalLight(0xffffff, 1.0);
-            dirLight.position.set(20, 30, 10);
+            // 2. LIGHTING
+            const ambient = new THREE.AmbientLight(0x404060, 0.5); // Blue-ish ambient
+            scene.add(ambient);
+            
+            // Main sun/moon
+            const dirLight = new THREE.DirectionalLight(0xaaccff, 0.8);
+            dirLight.position.set(20, 50, 10);
             dirLight.castShadow = true;
             dirLight.shadow.mapSize.width = 2048;
             dirLight.shadow.mapSize.height = 2048;
             scene.add(dirLight);
 
+            // 3. WEAPON (THE STAFF)
+            createPlayerWeapon();
+
             // 4. CONTROLS
             controls = new PointerLockControls(camera, document.body);
-            scene.add(controls.getObject()); // IMPORTANT: Add camera wrapper to scene
+            // We add the camera to the scene so children (weapon) render correctly
+            scene.add(controls.getObject()); 
 
-            // Handle Menu/Lock
-            document.addEventListener('click', () => {
-                controls.lock();
-            });
-            
-            controls.addEventListener('lock', () => {
-                startScreen.style.display = 'none';
-            });
-            
-            controls.addEventListener('unlock', () => {
-                startScreen.style.display = 'flex';
-            });
+            document.addEventListener('click', () => controls.lock());
+            controls.addEventListener('lock', () => startScreen.style.display = 'none');
+            controls.addEventListener('unlock', () => startScreen.style.display = 'flex');
 
-            // 5. KEYBOARD INPUT
-            const onKeyDown = (event) => {
-                switch (event.code) {
+            // 5. INPUTS
+            document.addEventListener('keydown', (e) => {
+                switch(e.code) {
                     case 'KeyW': moveForward = true; break;
                     case 'KeyA': moveLeft = true; break;
                     case 'KeyS': moveBackward = true; break;
                     case 'KeyD': moveRight = true; break;
-                    case 'Space': 
-                        if (canJump) {
-                            velocity.y = JUMP_FORCE;
-                            canJump = false;
-                        }
-                        break;
+                    case 'Space': if(canJump) { velocity.y = JUMP_FORCE; canJump = false; } break;
                     case 'ShiftLeft': isSprinting = true; break;
                 }
-            };
-            const onKeyUp = (event) => {
-                switch (event.code) {
+            });
+            document.addEventListener('keyup', (e) => {
+                switch(e.code) {
                     case 'KeyW': moveForward = false; break;
                     case 'KeyA': moveLeft = false; break;
                     case 'KeyS': moveBackward = false; break;
                     case 'KeyD': moveRight = false; break;
                     case 'ShiftLeft': isSprinting = false; break;
                 }
-            };
-            document.addEventListener('keydown', onKeyDown);
-            document.addEventListener('keyup', onKeyUp);
+            });
 
-            // 6. LEVEL
+            // SHOOTING INPUT
+            document.addEventListener('mousedown', (e) => {
+                if(controls.isLocked && e.button === 0) {
+                    shootFireball();
+                }
+            });
+
             createLevel();
 
-            // 7. RENDERER
+            // 6. RENDERER
             renderer = new THREE.WebGLRenderer({ antialias: true });
             renderer.setSize(window.innerWidth, window.innerHeight);
             renderer.setPixelRatio(window.devicePixelRatio);
@@ -191,61 +165,161 @@
             window.addEventListener('resize', onWindowResize);
         }
 
+        // --- WEAPON SYSTEM ---
+        function createPlayerWeapon() {
+            staffGroup = new THREE.Group();
+            
+            // 1. The Staff Shaft (Wood)
+            const staffGeo = new THREE.CylinderGeometry(0.02, 0.03, 1.5, 8);
+            const staffMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.9 });
+            const staff = new THREE.Mesh(staffGeo, staffMat);
+            staff.position.y = -0.5;
+            staff.castShadow = true;
+            staffGroup.add(staff);
+
+            // 2. The Crystal (Glowing)
+            const crystalGeo = new THREE.IcosahedronGeometry(0.06, 0);
+            const crystalMat = new THREE.MeshStandardMaterial({ 
+                color: 0xaa00ff, 
+                emissive: 0x7700ff, 
+                emissiveIntensity: 2,
+                roughness: 0.2,
+                metalness: 0.8
+            });
+            const crystal = new THREE.Mesh(crystalGeo, crystalMat);
+            crystal.position.y = 0.3; // Top of staff
+            staffGroup.add(crystal);
+
+            // 3. Crystal Light (Real-time glow)
+            const crystalLight = new THREE.PointLight(0xaa00ff, 2, 3);
+            crystalLight.position.y = 0.3;
+            staffGroup.add(crystalLight);
+
+            // Position weapon relative to camera (Bottom Right)
+            staffGroup.position.set(0.4, -0.4, -0.8);
+            staffGroup.rotation.x = Math.PI / 8; // Tilt forward
+            
+            camera.add(staffGroup);
+        }
+
+        function shootFireball() {
+            // 1. Cast "Nova" Particles around player
+            const pCount = 30;
+            const playerPos = controls.getObject().position;
+            for(let i=0; i<pCount; i++) {
+                const angle = (i / pCount) * Math.PI * 2;
+                const r = 1.0; // Radius
+                const x = Math.cos(angle) * r;
+                const z = Math.sin(angle) * r;
+                // Spawn particle at player feet expanding outward
+                createParticle(
+                    new THREE.Vector3(playerPos.x, playerPos.y - 1, playerPos.z), 
+                    new THREE.Vector3(x * 5, 0.5, z * 5), // Velocity
+                    0xaa00ff, // Purple
+                    0.5 // Scale
+                );
+            }
+
+            // 2. Create Fireball Mesh
+            const sphereGeo = new THREE.SphereGeometry(0.15, 8, 8);
+            const sphereMat = new THREE.MeshStandardMaterial({
+                color: 0xffaa00,
+                emissive: 0xff4400,
+                emissiveIntensity: 4
+            });
+            const fireball = new THREE.Mesh(sphereGeo, sphereMat);
+            
+            // Start position (Tip of staff roughly)
+            // We use camera position + forward direction
+            const startPos = controls.getObject().position.clone();
+            startPos.y -= 0.2; // Slightly below eye level
+            
+            // Get direction
+            const shootDir = new THREE.Vector3();
+            camera.getWorldDirection(shootDir);
+            
+            // Offset start pos slightly forward so we don't hit ourselves
+            startPos.add(shootDir.clone().multiplyScalar(1.0));
+            fireball.position.copy(startPos);
+
+            // Add Light to fireball
+            const fireLight = new THREE.PointLight(0xffaa00, 5, 10);
+            fireball.add(fireLight);
+
+            scene.add(fireball);
+
+            // Store in array to update movement
+            projectiles.push({
+                mesh: fireball,
+                velocity: shootDir.multiplyScalar(40.0), // Fast speed
+                life: 3.0 // Seconds until delete
+            });
+        }
+
+        function createParticle(pos, vel, color, size) {
+            const geo = new THREE.BoxGeometry(size/10, size/10, size/10);
+            const mat = new THREE.MeshBasicMaterial({ color: color });
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.copy(pos);
+            scene.add(mesh);
+            
+            particles.push({
+                mesh: mesh,
+                velocity: vel,
+                life: 1.0 // 1 second life
+            });
+        }
+
+        // --- LEVEL GENERATION ---
         function createLevel() {
-            // Helper to make walls
-            const createBox = (x, y, z, w, h, d, color) => {
-                const geo = new THREE.BoxGeometry(w, h, d);
-                const mat = new THREE.MeshStandardMaterial({ color: color });
-                const mesh = new THREE.Mesh(geo, mat);
+            // Procedural Floor
+            const canvas = document.createElement('canvas');
+            canvas.width = 64; canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#111'; ctx.fillRect(0,0,64,64);
+            ctx.strokeStyle = '#333'; ctx.strokeRect(0,0,64,64); // Grid
+            const floorTex = new THREE.CanvasTexture(canvas);
+            floorTex.wrapS = THREE.RepeatWrapping;
+            floorTex.wrapT = THREE.RepeatWrapping;
+            floorTex.repeat.set(50, 50);
+
+            const floor = new THREE.Mesh(
+                new THREE.PlaneGeometry(200, 200),
+                new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.8 })
+            );
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // Walls
+            const createWall = (x, y, z, w, h, d, col) => {
+                const mesh = new THREE.Mesh(
+                    new THREE.BoxGeometry(w, h, d),
+                    new THREE.MeshStandardMaterial({ color: col })
+                );
                 mesh.position.set(x, y, z);
                 mesh.castShadow = true;
                 mesh.receiveShadow = true;
                 scene.add(mesh);
                 wallObjects.push(mesh);
-                return mesh;
             };
 
-            // FLOOR (Procedural Checkerboard)
-            const canvas = document.createElement('canvas');
-            canvas.width = 64; canvas.height = 64;
-            const ctx = canvas.getContext('2d');
-            ctx.fillStyle = '#444'; ctx.fillRect(0,0,64,64);
-            ctx.fillStyle = '#555'; ctx.fillRect(0,0,32,32); ctx.fillRect(32,32,32,32);
-            const floorTex = new THREE.CanvasTexture(canvas);
-            floorTex.wrapS = THREE.RepeatWrapping;
-            floorTex.wrapT = THREE.RepeatWrapping;
-            floorTex.repeat.set(50, 50);
-            floorTex.magFilter = THREE.NearestFilter;
-
-            const floorGeo = new THREE.PlaneGeometry(200, 200);
-            const floorMat = new THREE.MeshStandardMaterial({ map: floorTex });
-            const floor = new THREE.Mesh(floorGeo, floorMat);
-            floor.rotation.x = -Math.PI / 2;
-            floor.receiveShadow = true;
-            scene.add(floor);
-
-            // WALLS
-            createBox(0, 2.5, -10, 20, 5, 2, 0xAA4444); // Red Back Wall
-            createBox(-10, 2.5, 0, 2, 5, 20, 0x44AA44); // Green Side Wall
-            createBox(10, 2.5, 0, 2, 5, 20, 0x4444AA); // Blue Side Wall
-            createBox(0, 1, 5, 4, 2, 4, 0xAAAA44);     // Yellow Box (Obstacle)
-            createBox(5, 4, -5, 4, 1, 4, 0xAA44AA);    // Floating Platform
+            // Arena
+            createWall(0, 5, -20, 40, 10, 2, 0x444444); // Back
+            createWall(-20, 5, 0, 2, 10, 40, 0x444444); // Left
+            createWall(20, 5, 0, 2, 10, 40, 0x444444); // Right
+            createWall(0, 2, 0, 4, 4, 4, 0x555555); // Center Block
+            createWall(-10, 3, -10, 2, 6, 2, 0xaa4444); // Pillar Red
+            createWall(10, 3, -10, 2, 6, 2, 0x4444aa); // Pillar Blue
         }
 
-        function detectCollision(position) {
-            // Simple Point-vs-Box collision (Raycasting is more precise but this is robust for basics)
-            // We check if the player's center is inside any wall's bounding box expanded by player radius
-            
+        // --- PHYSICS HELPERS ---
+        function detectCollision(pos) {
             const playerBox = new THREE.Box3().setFromCenterAndSize(
-                position, 
-                new THREE.Vector3(PLAYER_RADIUS*2, PLAYER_HEIGHT, PLAYER_RADIUS*2)
+                pos, new THREE.Vector3(1, 1.8, 1)
             );
-
             for (const wall of wallObjects) {
-                const wallBox = new THREE.Box3().setFromObject(wall);
-                if (playerBox.intersectsBox(wallBox)) {
-                    return true;
-                }
+                if (playerBox.intersectsBox(new THREE.Box3().setFromObject(wall))) return true;
             }
             return false;
         }
@@ -258,53 +332,44 @@
 
         function animate() {
             requestAnimationFrame(animate);
-
-            // Time & FPS
             const time = performance.now();
-            if (time - lastFpsTime >= 1000) {
-                fpsElem.innerText = `FPS: ${frames}`;
-                frames = 0;
-                lastFpsTime = time;
-            }
+            const delta = (time - prevTime) / 1000;
+            prevTime = time;
+
+            // UI FPS
+            if(time - lastFpsTime >= 1000) { fpsElem.innerText = `FPS: ${frames}`; frames = 0; lastFpsTime = time; }
             frames++;
 
-            // Physics
             if (controls.isLocked) {
-                const delta = (time - prevTime) / 1000;
+                // 1. WEAPON SWAY (Breathing + Walking)
+                const swaySpeed = isSprinting ? 20 : 10;
+                const swayAmp = (moveForward || moveBackward || moveLeft || moveRight) ? 0.05 : 0.01;
+                staffGroup.position.y = -0.4 + Math.sin(time / 150 * (swaySpeed/10)) * swayAmp;
+                staffGroup.position.x = 0.4 + Math.cos(time / 150 * (swaySpeed/10)) * (swayAmp/2);
+                // Spin crystal slowly
+                staffGroup.children[1].rotation.y += 2 * delta;
+                staffGroup.children[1].rotation.z += 1 * delta;
 
-                // 1. Gravity & Velocity Decay
+                // 2. MOVEMENT PHYSICS
                 velocity.x -= velocity.x * 10.0 * delta;
                 velocity.z -= velocity.z * 10.0 * delta;
                 velocity.y -= GRAVITY * delta;
 
-                // 2. Input Direction
                 direction.z = Number(moveForward) - Number(moveBackward);
                 direction.x = Number(moveRight) - Number(moveLeft);
                 direction.normalize();
 
                 const speed = isSprinting ? SPRINT_SPEED : MOVEMENT_SPEED;
-
                 if (moveForward || moveBackward) velocity.z -= direction.z * speed * 10.0 * delta;
                 if (moveLeft || moveRight) velocity.x -= direction.x * speed * 10.0 * delta;
 
-                // 3. Move X (Right/Left) & Check Collision
                 controls.moveRight(-velocity.x * delta);
-                if (detectCollision(controls.getObject().position)) {
-                    controls.moveRight(velocity.x * delta); // Undo move
-                    velocity.x = 0;
-                }
-
-                // 4. Move Z (Forward/Back) & Check Collision
+                if (detectCollision(controls.getObject().position)) { controls.moveRight(velocity.x * delta); velocity.x = 0; }
+                
                 controls.moveForward(-velocity.z * delta);
-                if (detectCollision(controls.getObject().position)) {
-                    controls.moveForward(velocity.z * delta); // Undo move
-                    velocity.z = 0;
-                }
+                if (detectCollision(controls.getObject().position)) { controls.moveForward(velocity.z * delta); velocity.z = 0; }
 
-                // 5. Move Y (Jump/Fall)
                 controls.getObject().position.y += (velocity.y * delta);
-
-                // 6. Floor Collision
                 if (controls.getObject().position.y < PLAYER_HEIGHT) {
                     velocity.y = 0;
                     controls.getObject().position.y = PLAYER_HEIGHT;
@@ -312,7 +377,48 @@
                 }
             }
 
-            prevTime = time;
+            // 3. PROJECTILE PHYSICS
+            for (let i = projectiles.length - 1; i >= 0; i--) {
+                const p = projectiles[i];
+                p.life -= delta;
+                
+                // Move
+                p.mesh.position.add(p.velocity.clone().multiplyScalar(delta));
+                
+                // Rotate for visual effect
+                p.mesh.rotation.x += 10 * delta;
+
+                // Collision with Walls
+                const pBox = new THREE.Box3().setFromObject(p.mesh);
+                let hit = false;
+                for(let w of wallObjects) {
+                    if(pBox.intersectsBox(new THREE.Box3().setFromObject(w))) {
+                        hit = true;
+                        break;
+                    }
+                }
+
+                // Remove if hit or expired
+                if (hit || p.life <= 0) {
+                    scene.remove(p.mesh);
+                    projectiles.splice(i, 1);
+                    // Optional: Spawn explosion particles here
+                }
+            }
+
+            // 4. PARTICLE PHYSICS
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const part = particles[i];
+                part.life -= delta;
+                part.mesh.position.add(part.velocity.clone().multiplyScalar(delta));
+                part.mesh.scale.multiplyScalar(0.9); // Shrink over time
+
+                if(part.life <= 0) {
+                    scene.remove(part.mesh);
+                    particles.splice(i, 1);
+                }
+            }
+
             renderer.render(scene, camera);
         }
     </script>
